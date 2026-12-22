@@ -1,163 +1,96 @@
-# 使用 Docker 设置 ESP32 开发环境
+# ESP32 Docker 开发模板
 
-本指南介绍了如何使用 Docker 设置 ESP32 开发环境，并提供了一些 PowerShell 和 Bash 脚本来简化开发流程。这些脚本帮助您创建项目、设置目标芯片、编译、烧录和监视 ESP32 项目。
+使用 Docker Compose 运行 ESP-IDF。Windows 下通过 `idf.ps1` 直接执行命令，无需在宿主机安装 ESP-IDF 或 Python。
 
-## 目录
+## 快速开始
 
-- [前提条件](#前提条件)
-- [Docker 安装](#docker-安装)
-- [拉取 ESP-IDF Docker 镜像](#拉取-esp-idf-docker-镜像)
-- [Docker Compose 设置](#docker-compose-设置)
-- [PowerShell 脚本 (esp-idf-menu.ps1)](#powershell-脚本-esp-idf-menups1)
-  - [使用说明](#使用说明)
-  - [使用步骤](#使用步骤)
-  - [注意事项](#注意事项)
-- [Bash 脚本 (esp-idf-menu.sh)](#bash-脚本-esp-idf-menush)
-- [GitHub Actions 自动构建与发布](#github-actions-自动构建与发布githubworkflowsesp32yml)
-  - [自动构建与发布流程](#自动构建与发布流程)
-  - [更换目标芯片](#更换目标芯片)
-  - [注意事项](#注意事项-1)
-- [总结](#总结)
+安装并启动 Docker Desktop，使用 Linux 容器。在模板根目录打开 PowerShell，确认 `docker compose version` 可用。首次构建需要联网拉取镜像。
 
-## 前提条件
+```powershell
+.\idf.ps1 create-project my_app
+.\idf.ps1 set-target esp32c3
+.\idf.ps1 build
+```
 
-- 安装 **Docker**。
-- **PowerShell**（Windows 用户）或 **Bash**（Linux/macOS 用户）来运行提供的脚本。
-- GitHub 账户（用于 Actions 自动化）
+`create-project` 会把新工程的文件放在模板根目录，无需进入子目录。已有工程请跳过初始化。按实际芯片设置目标，日常编译只需执行 `.\idf.ps1 build`，产物位于 `build/`。
 
-## Docker 安装
+## 烧录和查看日志
 
-1. 按照 [官方 Docker 网站](https://www.docker.com/get-started) 上的说明安装 Docker。
-2. 安装完成后，在终端中运行以下命令来验证 Docker 是否安装成功：
+将 `COM3` 换成设备的实际串口。在同一个 PowerShell 窗口执行以下命令即可完成编译、烧录和日志监视。
 
-   ```bash
-   docker --version
-   ```
+```powershell
+.\idf.ps1 -p COM3 build flash monitor
+```
 
-## 拉取 ESP-IDF Docker 镜像
+也可以分别执行。用 `-b` 指定烧录波特率，按 Ctrl+] 退出监视器。
 
-要在 Docker 中设置 ESP-IDF 开发环境，请从 Docker Hub 拉取官方 `espressif/idf` 镜像。运行以下命令：
+```powershell
+.\idf.ps1 -p COM3 -b 460800 flash
+.\idf.ps1 -p COM3 monitor
+```
+
+首次使用串口时，脚本会下载并校验 Windows x64 版 esptool v4.8.1，缓存在 `scripts/esptool-win64/`。脚本在后台启动 RFC2217 服务，最多等待 10 秒就绪。命令结束或按 Ctrl+C 中断时，脚本会清理本次启动的服务。服务监听宿主机的 TCP 端口，请限制非可信网络访问。
+
+组合命令只启动一个容器，编译期间也会占用串口。如需缩短占用时间，可先单独执行 `.\idf.ps1 build`，再执行 `.\idf.ps1 -p COM3 flash monitor`。
+
+每次调用只能指定一个串口。如果服务启动失败，请检查串口和 TCP 端口是否空闲。已有 RFC2217 服务时，可用 `-p 'rfc2217://host.docker.internal:4000?ign_set_control'` 直接连接，脚本不会启动或关闭该服务。
+
+如果清理串口服务失败，脚本会显示警告和进程 PID，并保留 Docker 命令的退出码。再次烧录前，请检查该进程是否仍占用串口。
+
+## 本地配置
+
+无需配置文件即可使用。要保存常用设置，可在仓库根目录新建 `.env`（Git 已忽略），按需填写以下内容。命令行参数优先，其次是宿主机环境变量、`.env` 和默认值。
+
+```dotenv
+ESPPORT=COM3
+ESPBAUD=460800
+RFC2217_PORT=4000
+```
+
+| 配置 | 用途 | 未设置时 |
+| --- | --- | --- |
+| `ESPPORT` | Windows 串口，如 `COM3` | 串口命令需要 `-p` 或 `--port` |
+| `ESPBAUD` | 烧录波特率，可用 `-b` 或 `--baud` 覆盖 | 由 ESP-IDF 决定 |
+| `RFC2217_PORT` | 宿主机 TCP 端口 | `4000` |
+| `IDF_VERSION` | Compose 使用的镜像标签 | `docker-compose.yml` 中的 `v5.4.1` |
+
+设置 `ESPPORT` 后可直接执行 `.\idf.ps1 build flash monitor`。在命令前或 `flash` 后指定 `-b`、`--baud` 时，脚本会忽略本次调用的 `ESPBAUD`。放在 `monitor` 后的 `-b` 或 `--monitor-baud` 只设置监视波特率。
+
+```powershell
+.\idf.ps1 -b 921600 flash monitor -b 115200
+.\idf.ps1 flash monitor --monitor-baud 115200
+```
+
+第一条命令使用 921600 烧录，第二条使用配置的 `ESPBAUD` 烧录。两条命令的监视波特率均为 115200。
+
+## 命令参考
+
+`.\idf.ps1` 或 `.\idf.ps1 help` 显示脚本用法。`create-project <项目名>` 用于初始化模板，`bash` 进入容器。其他命令和参数传给 `idf.py`，例如：
+
+```powershell
+.\idf.ps1 --help
+.\idf.ps1 --version
+.\idf.ps1 create-component flash
+.\idf.ps1 menuconfig
+.\idf.ps1 -B build-debug build
+.\idf.ps1 size-components
+.\idf.ps1 fullclean
+```
+
+`flash`、`app-flash`、`erase-flash`、`monitor` 等串口操作会自动使用 RFC2217。普通构建和帮助命令无需配置串口。脚本返回 Docker 命令的退出码，脚本自身的配置或启动错误返回 1。
+
+## Linux 和 macOS
+
+在已有 ESP-IDF 工程的根目录执行以下命令。也可以在容器终端执行其他 `idf.py` 命令。
 
 ```bash
-docker pull espressif/idf:v5.4.1
+docker compose run --rm esp-idf idf.py set-target esp32c3
+docker compose run --rm esp-idf idf.py build
+docker compose run --rm esp-idf bash
 ```
 
-此命令会下载 ESP32 开发所需的 `espressif/idf` Docker 镜像（版本 `v5.4.1`）。
+## GitHub Actions
 
-## Docker Compose 设置
+[构建与发布工作流](.github/workflows/esp32.yml) 需要仓库中已有完整的 ESP-IDF 工程。默认目标为 `esp32c3`，更换芯片时请同步修改工作流中的目标和产物文件名。
 
-1. 确保已安装 `docker-compose`，如果没有，请参考 [Docker Compose 官方文档](https://docs.docker.com/compose/install/) 进行安装。
-
-2. `docker-compose.yml` 文件允许您使用 Docker Compose 来管理 ESP32 开发环境。以下是 `docker-compose.yml` 文件的内容：
-
-   ```yaml
-   version: "3.8"
-   
-   services:
-     esp-idf:
-       image: espressif/idf:v5.4.1
-       container_name: esp-idf-builder
-       working_dir: /project
-       volumes:
-         - .:/project
-       environment:
-         - HOME=/tmp
-         - IDF_GIT_SAFE_DIR=/project
-       tty: true
-       stdin_open: true
-   ```
-
-   该配置会将主机上的 `.` 目录挂载到 Docker 容器中的 `/project` 目录，并确保容器内的环境适合 ESP32 项目的编译。
-
-## PowerShell 脚本 (`esp-idf-menu.ps1`)
-
-`esp-idf-menu.ps1` 是一个基于 PowerShell 的菜单脚本，允许您与 ESP32 Docker 容器交互并管理 ESP32 项目。它包括创建项目、设置目标芯片、编译项目、配置设置以及烧录操作等功能。下面是该脚本的使用说明：
-
-### 使用说明
-
-1. **创建项目**：使用此选项，您可以在指定的目录中创建新的 ESP32 项目。
-2. **设置目标芯片**：此选项用于设置目标芯片（例如 `esp32s3` 或 `esp32s2`）。
-3. **编译项目**：选择此选项后，脚本会在指定的项目目录下执行 `idf.py build` 命令，开始编译项目。
-4. **配置项目**：该选项会运行 `idf.py menuconfig`，以图形化界面进行项目配置。
-5. **进入容器终端**：您可以选择进入 ESP-IDF Docker 容器的交互式终端，在容器内执行命令。
-6. **启动串口服务器**：通过选择此选项，您可以启动串口服务器（`esp_rfc2217_server`），通过 RFC2217 协议进行串口通信。
-7. **烧录程序**：选择此选项后，脚本会通过 `idf.py flash` 命令将程序烧录到 ESP32 设备上。
-8. **串口监视器**：此选项会启动 `idf.py monitor` 命令，连接到 ESP32 设备并显示输出。
-
-### 使用步骤
-
-1. 打开 PowerShell 窗口，导航到包含 `esp-idf-menu.ps1` 脚本的目录。
-
-2. 运行脚本：
-
-   ```powershell
-   .\esp-idf-menu.ps1
-   ```
-
-3. 脚本会显示一个菜单，您可以选择需要执行的操作。
-
-### 注意事项
-
-- 在执行某些操作时（如创建项目、设置目标芯片等），脚本会提示您输入必要的参数，如项目名称或目标芯片名称。
-- 脚本会自动检测并安装 `esptool`，如果没有安装，它会尝试执行 `install_esptool.py` 脚本。
-
-## Bash 脚本 (`esp-idf-menu.sh`)
-
-对于 Linux 或 macOS 用户，您可以使用 `esp-idf-menu.sh` 脚本，它与 `esp-idf-menu.ps1` 脚本的功能相同。以下是该脚本的使用步骤：
-
-1. 打开终端，导航到包含 `esp-idf-menu.sh` 脚本的目录。
-
-2. 运行脚本：
-
-   ```bash
-   ./esp-idf-menu.sh
-   ```
-
-3. 脚本会显示一个菜单，您可以选择执行相应的操作。
-
-## GitHub Actions 自动构建与发布（`.github/workflows/esp32.yml`）
-
-此工作流会在您推送 tag（如 `v1.0.0`）到 `release` 分支时自动触发，并完成固件编译与 GitHub Release 发布。
-
-### 自动构建与发布流程
-
-1. **触发条件**：
-   - 推送 tag（格式如 `v1.0.0`）到 `release` 分支
-   - 或使用 GitHub 手动触发按钮
-2. **构建步骤**：
-   - 使用 `docker compose` 启动 `espressif/idf` 容器
-   - 运行 `idf.py set-target <芯片型号>` 设置目标芯片
-   - 编译固件
-   - 将产物重命名为版本化名称，如：`esp32c3-v1.0.0.bin`
-3. **发布步骤**：
-   - 上传构建产物为 Artifact
-   - 使用 [`softprops/action-gh-release`](https://github.com/softprops/action-gh-release) 创建 GitHub Release 并附加产物
-
-### 更换目标芯片
-
-默认构建的是 **ESP32-C3**（`esp32c3`）。如果您使用其他芯片，请在 `.github/workflows/esp32.yml` 中手动修改这两处：
-
-```
-yaml复制编辑# 将 esp32c3 替换为您的目标芯片（如 esp32、esp32s3）
-idf.py set-target esp32c3
-mv build/*.bin build/esp32c3-${VERSION}.bin
-```
-
-例如，如果您的芯片是 ESP32-S3，修改如下：
-
-```
-yaml复制编辑idf.py set-target esp32s3
-mv build/*.bin build/esp32s3-${VERSION}.bin
-```
-
-请确保修改 `.bin`、`.elf`、`.map` 的命名一致。
-
-### 注意事项
-
-- 与 PowerShell 脚本类似，`esp-idf-menu.sh` 脚本会提示您输入必要的参数，并帮助您完成 ESP32 项目的管理。
-
-## 总结
-
-通过使用 Docker 和提供的脚本，您可以轻松地在隔离的环境中进行 ESP32 项目的开发。无论是在 Windows 还是 Linux/macOS 系统上，您都可以根据自己的需求运行相应的脚本来管理项目的生命周期。
-
-如果遇到问题，请检查 Docker 配置和相关依赖是否正确安装，并确保按照文档中的步骤操作。
+推送到 `release` 分支、推送匹配 `v*` 的标签或手动触发都会启动工作流。当前工作流在构建成功后都会尝试创建 GitHub Release，使用当前分支名或标签名作为发布标签。

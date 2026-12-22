@@ -1,8 +1,6 @@
-version: "3.8"
-
 services:
   esp-idf:
-    image: espressif/idf:v5.4.1
+    image: espressif/idf:${IDF_VERSION:-v5.4.1}
     container_name: esp-idf-builder
     volumes:
       - .:/workspace
